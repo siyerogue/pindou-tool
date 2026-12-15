@@ -6,8 +6,8 @@
 
 | 版本 | 下载 | 说明 |
 |---|---|---|
-| Windows 便携版 exe | [拼豆图纸工具_v1.0.0_win-x64.exe](https://github.com/siyerogue/pindou-tool/releases/latest/download/%E6%8B%BC%E8%B1%86%E5%9B%BE%E7%BA%B8%E5%B7%A5%E5%85%B7_v1.0.0_win-x64.exe) | 双击即用，免安装、无需浏览器；约 71 MB，Win10/11 x64 |
-| 网页版 HTML | [拼豆工具.html](https://github.com/siyerogue/pindou-tool/releases/latest/download/%E6%8B%BC%E8%B1%86%E5%B7%A5%E5%85%B7_v1.0.0_web.html) | 单文件 HTML（约 100 KB），下载后任意现代浏览器打开即可 |
+| Windows 便携版 exe | [pindou-tool_v1.0.0_win-x64.exe](https://github.com/siyerogue/pindou-tool/releases/latest/download/pindou-tool_v1.0.0_win-x64.exe) | 双击即用，免安装、无需浏览器；约 71 MB，Win10/11 x64 |
+| 网页版 HTML | [pindou-tool_v1.0.0_web.html](https://github.com/siyerogue/pindou-tool/releases/latest/download/pindou-tool_v1.0.0_web.html) | 单文件 HTML（约 100 KB），下载后任意现代浏览器打开即可 |
 
 全部版本见 [Releases](https://github.com/siyerogue/pindou-tool/releases/latest)。
 
