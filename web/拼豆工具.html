@@ -465,7 +465,7 @@ html.ui-mobile #mSheet::before{content:"";display:block;width:36px;height:4px;bo
           <div class="lab" style="margin-bottom:4px">背景容差 <b id="vBgTol">30</b></div>
           <input type="range" id="rngBgTol" min="4" max="80" step="1" value="30">
         </div>
-        <div class="hint" id="preHint">「去除背景」只删与边缘连通的背景色；背景带波点、花纹时用「抠出主体」只保留主体并去掉孤立碎块；透明 PNG 可直接「裁空白边」。</div>
+        <div class="hint" id="preHint">「去除背景」只删与边缘连通的背景色；「抠出主体」去掉孤立碎块，实拍等复杂背景会自动按颜色重新分割只留画面中心主体；透明 PNG 可直接「裁空白边」。</div>
       </div>
       <div class="row">
         <div>
@@ -1083,7 +1083,7 @@ function drawSrc(){
 }
 
 /* ==================== 原图预处理：去背景 / 裁空白边 ==================== */
-const PRE_HINT = '「去除背景」只删与边缘连通的背景色；背景带波点、花纹时用「抠出主体」只保留主体并去掉孤立碎块；透明 PNG 可直接「裁空白边」。';
+const PRE_HINT = '「去除背景」只删与边缘连通的背景色；「抠出主体」去掉孤立碎块，实拍等复杂背景会自动按颜色重新分割只留画面中心主体；透明 PNG 可直接「裁空白边」。';
 
 // 从四条边向内泛洪：把与边缘连通、颜色相近的像素标为背景
 function floodBorderBg(d, w, h, tol){
@@ -1222,6 +1222,234 @@ function filterSmallBlobs(d, w, h, allowOpen){
   return {blobs:cur, removedBlobs, removed, edgeRemoved, openR};
 }
 
+// 复杂背景智能抠主体（实拍照片/杂物背景）：在低分辨率上按 Lab 颜色聚类，
+// 用「边界带很少出现 + 集中在画面中心」挑出主体颜色簇，再清理孤立块、填洞。
+// 返回 {mask, sw, sh, fgPct}；主体面积异常时返回 null（走原流程）。
+function smartSubjectMask(d, w, h){
+  const MAXS = 768;
+  const s = Math.min(1, MAXS / Math.max(w, h));
+  const sw = Math.max(8, Math.round(w * s)), sh = Math.max(8, Math.round(h * s));
+  const n = sw * sh;
+  // 1) 盒式降采样到工作分辨率
+  const ds = new Float32Array(n * 3), cnt = new Float32Array(n);
+  for (let y = 0; y < h; y++){
+    const wy = (y * sh / h) | 0, rowS = y * w * 4, rowD = wy * sw;
+    for (let x = 0; x < w; x++){
+      const wx = (x * sw / w) | 0, p = rowS + x * 4, q = (rowD + wx) * 3;
+      ds[q] += d[p]; ds[q + 1] += d[p + 1]; ds[q + 2] += d[p + 2]; cnt[rowD + wx]++;
+    }
+  }
+  for (let i = 0; i < n; i++){ const c = cnt[i] || 1; ds[i*3] /= c; ds[i*3+1] /= c; ds[i*3+2] /= c; }
+  // 2) 3x3 均值模糊去纹理
+  const bl = new Float32Array(n * 3);
+  for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++){
+    let r = 0, g = 0, b = 0, c = 0;
+    for (let dy = -1; dy <= 1; dy++){ const yy = y + dy; if (yy < 0 || yy >= sh) continue;
+      for (let dx = -1; dx <= 1; dx++){ const xx = x + dx; if (xx < 0 || xx >= sw) continue;
+        const p = (yy * sw + xx) * 3; r += ds[p]; g += ds[p+1]; b += ds[p+2]; c++; } }
+    const q = (y * sw + x) * 3; bl[q] = r / c; bl[q+1] = g / c; bl[q+2] = b / c;
+  }
+  // 3) RGB -> Lab
+  const L = new Float32Array(n), A = new Float32Array(n), B = new Float32Array(n);
+  const lin = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  for (let i = 0; i < n; i++){
+    const r = lin(bl[i*3]), g = lin(bl[i*3+1]), b = lin(bl[i*3+2]);
+    const X = (0.4124564*r + 0.3575761*g + 0.1804375*b) / 0.95047;
+    const Y = (0.2126729*r + 0.7151522*g + 0.0721750*b);
+    const Z = (0.0193339*r + 0.1191920*g + 0.9503041*b) / 1.08883;
+    const f = t => t > 0.008856 ? Math.cbrt(t) : 7.787*t + 16/116;
+    const fx = f(X), fy = f(Y), fz = f(Z);
+    L[i] = 116*fy - 16; A[i] = 500*(fx - fy); B[i] = 200*(fy - fz);
+  }
+  // 4) 边界带 + 中心椭圆归一化距离
+  const band = Math.max(2, Math.round(Math.min(sw, sh) * 0.03));
+  const isBand = new Uint8Array(n);
+  let bandCnt = 0;
+  for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++)
+    if (x < band || x >= sw - band || y < band || y >= sh - band){ isBand[y*sw+x] = 1; bandCnt++; }
+  const rad = new Float32Array(n);
+  for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++){
+    const nx = (x + 0.5) / sw, ny = (y + 0.5) / sh;
+    rad[y*sw+x] = Math.hypot((nx - 0.5) / 0.36, (ny - 0.45) / 0.42);
+  }
+  // 5) k-means（K=6，kmeans++ 初始化，跑 6 个起点取聚类误差最小的，结果稳定）
+  const K = 6;
+  const idx = [], step = Math.max(1, Math.floor(n / 12000));
+  for (let i = 0; i < n; i += step) if (rad[i] < 1.15 || isBand[i]) idx.push(i);
+  const mn = idx.length;
+  if (mn < K * 8) return null;
+  const P = new Float32Array(mn * 3);
+  for (let i = 0; i < mn; i++){ const p = idx[i]; P[i*3] = L[p]; P[i*3+1] = A[p]*1.2; P[i*3+2] = B[p]*1.2; }
+  function kmeansOnce(seed0){
+    let seed = seed0;
+    const rnd = () => (seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff;
+    const c = new Float32Array(K * 3);
+    const p0 = Math.floor(rnd() * mn);
+    c[0] = P[p0*3]; c[1] = P[p0*3+1]; c[2] = P[p0*3+2];
+    const d2 = new Float32Array(mn).fill(Infinity);
+    for (let k = 1; k < K; k++){
+      const c0 = c[(k-1)*3], c1 = c[(k-1)*3+1], c2 = c[(k-1)*3+2];
+      let sum = 0;
+      for (let i = 0; i < mn; i++){
+        const dl = P[i*3] - c0, da = P[i*3+1] - c1, db = P[i*3+2] - c2;
+        const dd = dl*dl + da*da + db*db;
+        if (dd < d2[i]) d2[i] = dd;
+        sum += d2[i];
+      }
+      let target = rnd() * sum, acc = 0, pick = 0;
+      for (let i = 0; i < mn; i++){ acc += d2[i]; if (acc >= target){ pick = i; break; } }
+      c[k*3] = P[pick*3]; c[k*3+1] = P[pick*3+1]; c[k*3+2] = P[pick*3+2];
+    }
+    const asg = new Int32Array(mn);
+    let inertia = 0;
+    for (let it = 0; it < 20; it++){
+      inertia = 0; let changed = 0;
+      for (let i = 0; i < mn; i++){
+        const l0 = P[i*3], a0 = P[i*3+1], b0 = P[i*3+2];
+        let best = 0, bd = Infinity;
+        for (let k = 0; k < K; k++){
+          const dl = l0 - c[k*3], da = a0 - c[k*3+1], db = b0 - c[k*3+2];
+          const dd = dl*dl + da*da + db*db;
+          if (dd < bd){ bd = dd; best = k; }
+        }
+        if (asg[i] !== best){ asg[i] = best; changed++; }
+        inertia += bd;
+      }
+      const sums = new Float32Array(K * 4);
+      for (let i = 0; i < mn; i++){ const t = asg[i]*4; sums[t] += P[i*3]; sums[t+1] += P[i*3+1]; sums[t+2] += P[i*3+2]; sums[t+3]++; }
+      for (let k = 0; k < K; k++) if (sums[k*4+3] > 0){
+        c[k*3] = sums[k*4] / sums[k*4+3]; c[k*3+1] = sums[k*4+1] / sums[k*4+3]; c[k*3+2] = sums[k*4+2] / sums[k*4+3];
+      }
+      if (!changed) break;
+    }
+    return {c, inertia};
+  }
+  let cent = null, bestInertia = Infinity;
+  for (let r = 0; r < 6; r++){
+    const res = kmeansOnce(101 + r * 7919);
+    if (res.inertia < bestInertia){ bestInertia = res.inertia; cent = res.c; }
+  }
+  // 6) 全图归簇 + 每簇统计（边界占比 / 中心占比）
+  const label = new Uint8Array(n);
+  const stCnt = new Int32Array(K), stBorder = new Int32Array(K), stCenter = new Int32Array(K);
+  for (let i = 0; i < n; i++){
+    const a = A[i]*1.2, b = B[i]*1.2;
+    let best = 0, bd = Infinity;
+    for (let k = 0; k < K; k++){
+      const dl = L[i] - cent[k*3], da = a - cent[k*3+1], db = b - cent[k*3+2];
+      const dd = dl*dl + da*da + db*db;
+      if (dd < bd){ bd = dd; best = k; }
+    }
+    label[i] = best; stCnt[best]++;
+    if (isBand[i]) stBorder[best]++;
+    if (rad[i] < 0.95) stCenter[best]++;
+  }
+  const bandFrac = bandCnt / n;
+  const fgK = new Uint8Array(K), primeK = new Uint8Array(K);
+  for (let k = 0; k < K; k++){
+    const bs = stBorder[k] / (stCnt[k] || 1), cs = stCenter[k] / (stCnt[k] || 1);
+    if (stCnt[k] > n * 0.003 && bs < bandFrac * 0.35 && cs > 0.45){ fgK[k] = 1; primeK[k] = 1; }
+  }
+  // 邻近簇合并：边界略多但仍在中心、且颜色靠近已选主体簇的，一并算主体（防止腹部阴影等被漏掉）
+  let merged = true;
+  while (merged){
+    merged = false;
+    for (let k = 0; k < K; k++){
+      if (fgK[k] || !stCnt[k]) continue;
+      const cs = stCenter[k] / stCnt[k], bs = stBorder[k] / stCnt[k];
+      if (cs <= 0.45 || bs >= bandFrac * 0.75) continue;
+      let near = false;
+      for (let j = 0; j < K; j++){
+        if (!fgK[j]) continue;
+        const dl = cent[k*3] - cent[j*3], da = cent[k*3+1] - cent[j*3+1], db = cent[k*3+2] - cent[j*3+2];
+        if (dl*dl + da*da + db*db <= 25*25) near = true;
+      }
+      if (near){ fgK[k] = 1; merged = true; }
+    }
+  }
+  let mask = new Uint8Array(n);
+  // 合并进来的簇（靠中心区域兜底）：只取靠近中心的部分（rad ≤ 0.86），避免把手、桌面等延伸到下方的同色物带进来
+  for (let i = 0; i < n; i++) if (fgK[label[i]] && !isBand[i] && (primeK[label[i]] || rad[i] <= 0.86)) mask[i] = 1;
+  // 7) 清理：保留最大连通块（允许 ≥30% 的次块）、多数滤波、填洞
+  function keepLargest(frac){
+    const lab = new Int32Array(n), stack = new Int32Array(n);
+    let cur = 0; const sizes = [0];
+    for (let p = 0; p < n; p++){
+      if (!mask[p] || lab[p]) continue;
+      cur++; let sp = 0, sz = 0; lab[p] = cur; stack[sp++] = p;
+      while (sp){
+        const q = stack[--sp]; sz++; const qy = (q / sw) | 0, qx = q - qy * sw;
+        if (qy > 0 && mask[q - sw] && !lab[q - sw]){ lab[q - sw] = cur; stack[sp++] = q - sw; }
+        if (qy < sh - 1 && mask[q + sw] && !lab[q + sw]){ lab[q + sw] = cur; stack[sp++] = q + sw; }
+        if (qx > 0 && mask[q - 1] && !lab[q - 1]){ lab[q - 1] = cur; stack[sp++] = q - 1; }
+        if (qx < sw - 1 && mask[q + 1] && !lab[q + 1]){ lab[q + 1] = cur; stack[sp++] = q + 1; }
+      }
+      sizes.push(sz);
+    }
+    if (!cur) return;
+    let best = 1; for (let i = 2; i <= cur; i++) if (sizes[i] > sizes[best]) best = i;
+    const keep = new Uint8Array(cur + 1);
+    for (let i = 1; i <= cur; i++) if (sizes[i] >= sizes[best] * frac) keep[i] = 1;
+    for (let p = 0; p < n; p++) if (mask[p] && !keep[lab[p]]) mask[p] = 0;
+  }
+  function majority(){
+    const o = new Uint8Array(n);
+    for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++){
+      let c = 0, t = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++){
+        const yy = y + dy, xx = x + dx; t++;
+        if (yy < 0 || yy >= sh || xx < 0 || xx >= sw) continue;
+        c += mask[yy * sw + xx];
+      }
+      o[y * sw + x] = c * 2 > t ? 1 : 0;
+    }
+    mask = o;
+  }
+  function fillHoles(){
+    const seen = new Uint8Array(n), stack = new Int32Array(n); let sp = 0;
+    const push = p => { if (seen[p] || mask[p]) return; seen[p] = 1; stack[sp++] = p; };
+    for (let x = 0; x < sw; x++){ push(x); push((sh - 1) * sw + x); }
+    for (let y = 1; y < sh - 1; y++){ push(y * sw); push(y * sw + sw - 1); }
+    while (sp){
+      const q = stack[--sp]; const qy = (q / sw) | 0, qx = q - qy * sw;
+      if (qy > 0) push(q - sw); if (qy < sh - 1) push(q + sw);
+      if (qx > 0) push(q - 1); if (qx < sw - 1) push(q + 1);
+    }
+    for (let p = 0; p < n; p++) if (!mask[p] && !seen[p]) mask[p] = 1;
+  }
+  keepLargest(0.3);
+  majority();
+  fillHoles();
+  keepLargest(0.3);
+  let fg = 0; for (let i = 0; i < n; i++) if (mask[i]) fg++;
+  const fgFrac = fg / n;
+  if (fgFrac < 0.015 || fgFrac > 0.88) return null;
+  return {mask, sw, sh, fgPct: fgFrac * 100};
+}
+// 把工作分辨率的智能 mask 双线性上采样回原图分辨率，重写 alpha（0 或 255）
+function applySmartMask(d, w, h, sm){
+  const m = sm.mask, sw = sm.sw, sh = sm.sh;
+  const x0 = new Int32Array(w), x1 = new Int32Array(w), wx = new Float32Array(w);
+  for (let x = 0; x < w; x++){
+    let fx = (x + 0.5) * sw / w - 0.5; if (fx < 0) fx = 0;
+    let a = fx | 0; if (a > sw - 1) a = sw - 1;
+    let b = a + 1; if (b > sw - 1) b = sw - 1;
+    x0[x] = a; x1[x] = b; wx[x] = Math.min(1, Math.max(0, fx - a));
+  }
+  for (let y = 0; y < h; y++){
+    let fy = (y + 0.5) * sh / h - 0.5; if (fy < 0) fy = 0;
+    let y0 = fy | 0; if (y0 > sh - 1) y0 = sh - 1;
+    let y1 = y0 + 1; if (y1 > sh - 1) y1 = sh - 1;
+    const wy = Math.min(1, Math.max(0, fy - y0)), r0 = y0 * sw, r1 = y1 * sw;
+    for (let x = 0; x < w; x++){
+      const a = x0[x], b = x1[x], tx = wx[x];
+      const v = (m[r0 + a] * (1 - tx) + m[r0 + b] * tx) * (1 - wy) + (m[r1 + a] * (1 - tx) + m[r1 + b] * tx) * wy;
+      const i = (y * w + x) * 4;
+      d[i + 3] = v >= 0.5 ? 255 : 0;
+    }
+  }
+}
+
 function removeBgPixels(imgd, w, h, tol, subject){
   const d = imgd.data, n = w*h;
   let trans = 0;
@@ -1253,7 +1481,20 @@ function removeBgPixels(imgd, w, h, tol, subject){
   }
   let cut = null;
   if (subject){
+    // 先看基础去背景 + 连通域后的前景块数：碎块多说明背景不干净（贴边、纹理等）
+    const pre = filterSmallBlobs(d, w, h, false);
+    const kept = pre.blobs - pre.removedBlobs;
+    if (kept >= 2){
+      // 复杂背景（实拍 / 杂物）：按颜色簇 + 中心先验重新判定主体
+      const sm = smartSubjectMask(d, w, h);
+      if (sm){
+        applySmartMask(d, w, h, sm);
+        return { pct: 100 - sm.fgPct, removed: Math.round(n * (1 - sm.fgPct / 100)),
+                 cut: { smart: true, blobs: 1, removedBlobs: 0, removed: 0, edgeRemoved: 0, fgPct: sm.fgPct } };
+      }
+    }
     cut = filterSmallBlobs(d, w, h, true);
+    if (kept >= 1 || cut.blobs){ cut.removed += pre.removed; cut.removedBlobs += pre.removedBlobs; }
     removed += cut.removed;
   }
   return {pct: removed/(w*h)*100, removed, cut};
@@ -1313,7 +1554,11 @@ function preUI(){
   } else if (on || S.pre.subject){
     const tolTxt = st.tol != null ? st.tol : tolShown;
     if (st.cut){
-      msg = `已抠出主体：去掉 ${st.cut.removedBlobs} 个孤立碎块${st.cut.edgeRemoved ? `、清理贴边碎点 ${st.cut.edgeRemoved} 像素` : ''}${st.cut.blobs ? `（保留 ${Math.max(1, st.cut.blobs - st.cut.removedBlobs)} 个主体块）` : ''}，共去除 ${st.bgPct != null ? st.bgPct.toFixed(1) : '0.0'}%（容差 ${tolTxt}）。`;
+      if (st.cut.smart){
+        msg = `已抠出主体：按颜色自动分割（复杂背景），保留主体约 ${st.cut.fgPct.toFixed(1)}%，已去掉背景杂块。`;
+      } else {
+        msg = `已抠出主体：去掉 ${st.cut.removedBlobs} 个孤立碎块${st.cut.edgeRemoved ? `、清理贴边碎点 ${st.cut.edgeRemoved} 像素` : ''}${st.cut.blobs ? `（保留 ${Math.max(1, st.cut.blobs - st.cut.removedBlobs)} 个主体块）` : ''}，共去除 ${st.bgPct != null ? st.bgPct.toFixed(1) : '0.0'}%（容差 ${tolTxt}）。`;
+      }
     } else if (st.bgPct != null){
       msg = `已去除背景 ${st.bgPct.toFixed(1)}%（容差 ${tolTxt}）。不满意可拖动容差；主体贴到图像边缘的部分可能被一起删掉。`;
     } else {

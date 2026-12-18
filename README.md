@@ -9,7 +9,7 @@
 | 端 | 入口 | 说明 |
 |---|---|---|
 | 网页版（PC / 手机浏览器） | **[在线打开](https://strict-raven-d5gbgcwgh7bab8d3f-1303198634.tcloudbaseapp.com/)** | 无需下载，浏览器直接使用；自动识别 PC / 手机并切换界面 |
-| Windows 10/11 x64（exe） | [pindou-tool_v1.1.2_win-x64.exe](https://github.com/siyerogue/pindou-tool/releases/latest/download/pindou-tool_v1.1.2_win-x64.exe) | 便携版，双击即用、免安装；约 71 MB |
+| Windows 10/11 x64（exe） | [pindou-tool_v1.1.3_win-x64.exe](https://github.com/siyerogue/pindou-tool/releases/latest/download/pindou-tool_v1.1.3_win-x64.exe) | 便携版，双击即用、免安装；约 71 MB |
 
 全部版本见 [Releases](https://github.com/siyerogue/pindou-tool/releases/latest)。
 
@@ -25,7 +25,7 @@
 
 ## 功能
 
-- **原图预处理**：去除背景（从四边向内连通泛洪、容差 4–80 可调、自动收 1px 抗锯齿边）、抠出主体（在去背景基础上只保留主体，按连通域去掉背景波点、花纹、水印等孤立碎块，并清理贴在主体轮廓上的细小凸点；透明底 PNG 可直接按已有透明通道过滤）、裁空白边（透明按 alpha / 不透明按边缘纯色）、还原原图。
+- **原图预处理**：去除背景（从四边向内连通泛洪、容差 4–80 可调、自动收 1px 抗锯齿边）、抠出主体（在去背景基础上只保留主体，按连通域去掉背景波点、花纹、水印等孤立碎块，并清理贴在主体轮廓上的细小凸点；实拍等复杂背景会在去完后发现多块残留时自动改用 Lab 颜色聚类（6 簇、多起点取最优、边界带先验 + 画面中心先验）重新识别主体，只留中心主体、去掉墙面 / 手 / 杂物；透明底 PNG 可直接按已有透明通道过滤）、裁空白边（透明按 alpha / 不透明按边缘纯色）、还原原图。
 - **板子规格**：14×14（5mm 小方板）、29×29（5mm 中方板）、50×50（大方板）、52×52（MARD 主力板）、57×57（Hama/Perler mini 大板）、78×78（MARD 中板）、104×104（MARD 大板），以及 36 / 64 / 72 / 100 / 116 / 156 与 8–300 自定义格数。
 - **色卡**：MARD 282 色、COCO、漫漫、盼盼、咪小窝等（见工具内下拉）。
 - **限色保真**：CIEDE2000 / CAM16-UCS / OKLab 色差，限制颜色数并做误差封顶、邻域清噪。
