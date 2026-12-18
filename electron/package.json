@@ -1,7 +1,7 @@
 {
   "name": "pindou-tool",
   "productName": "拼豆图纸工具",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "拼豆图纸生成工具（78×78 等常规板子规格，MARD/COCO 等色卡，CIEDE2000 限色）",
   "main": "main.js",
   "author": "yukina",
@@ -19,13 +19,28 @@
     "appId": "com.yukina.pindou.tool",
     "productName": "拼豆图纸工具",
     "artifactName": "拼豆图纸工具_v${version}_win-x64.exe",
-    "files": ["main.js", "index.html", "icon.ico"],
-    "directories": { "output": "release" },
+    "files": [
+      "main.js",
+      "index.html",
+      "icon.ico"
+    ],
+    "directories": {
+      "output": "release"
+    },
     "win": {
-      "target": [{ "target": "portable", "arch": ["x64"] }],
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
       "icon": "icon.ico",
       "signAndEditExecutable": false
     },
-    "portable": { "artifactName": "拼豆图纸工具_v${version}_win-x64.exe" }
+    "portable": {
+      "artifactName": "拼豆图纸工具_v${version}_win-x64.exe"
+    }
   }
 }

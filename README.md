@@ -9,7 +9,7 @@
 | 端 | 入口 | 说明 |
 |---|---|---|
 | 网页版（PC / 手机浏览器） | **[在线打开](https://strict-raven-d5gbgcwgh7bab8d3f-1303198634.tcloudbaseapp.com/)** | 无需下载，浏览器直接使用；自动识别 PC / 手机并切换界面 |
-| Windows 10/11 x64（exe） | [pindou-tool_v1.1.0_win-x64.exe](https://github.com/siyerogue/pindou-tool/releases/latest/download/pindou-tool_v1.1.0_win-x64.exe) | 便携版，双击即用、免安装；约 71 MB |
+| Windows 10/11 x64（exe） | [pindou-tool_v1.1.1_win-x64.exe](https://github.com/siyerogue/pindou-tool/releases/latest/download/pindou-tool_v1.1.1_win-x64.exe) | 便携版，双击即用、免安装；约 71 MB |
 
 全部版本见 [Releases](https://github.com/siyerogue/pindou-tool/releases/latest)。
 
@@ -33,7 +33,8 @@
 - **背景填充**：透明留空、纯白底、BanG Dream! 十二团主题色。
 - **细节线保护**：可选保留原色或统一染成指定色，只换颜色不改形、不增加用豆。
 - **裁切**：拖动原图上的裁切框，只框头部，框越紧脸越大。
-- **导出**：成品 PNG（含网格）、用料 CSV、工程 JSON（可再次打开继续改）、施工图打印页（按 26×26 分块）。
+- **导出**：成品 PNG（勾选「色号」时逐格带色号，28px/格）、用料 CSV、工程 JSON（可再次打开继续改）。
+- **施工图打印（PDF）**：导出前可选「整块导出」或「分块导出（横×纵）」，按规格给推荐（≤36 格整块 1 页；更大的按每块 ≤26 格自动建议 2×2 / 3×3 / 4×4…），空白块省略，色号自动选黑白字。
 - **可手工改格**：预览区点任意格子换色，改完再导出。
 - **手机浏览器适配**：自动识别 PC / 手机（`?ui=mobile`、`?ui=pc` 可强制）；触控手柄放大、禁止拖动缩放、横竖屏不跑位、安全区适配；手机端参数页不再重复用料表，用料集中在独立 tab。
 - **微信内置浏览器引导**：识别到微信时按 iPhone / Android 和本地文件 / 网页链接给出跳转步骤，导出与施工图在微信内会被拦截并提示。

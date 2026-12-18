@@ -198,6 +198,23 @@ select:focus,input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--a
 .swgrid button.cur{outline:2px solid var(--accent);outline-offset:1px}
 .pop-f{display:flex;gap:6px;margin-top:8px}
 
+/* ---------- 施工图导出选项弹窗 ---------- */
+#pdfModal{display:none;position:fixed;inset:0;z-index:140;background:rgba(15,23,42,.45);
+  align-items:center;justify-content:center;padding:16px}
+#pdfModal.on{display:flex}
+.pdf-card{background:var(--card);border-radius:12px;width:min(400px,100%);
+  max-height:calc(100dvh - 32px);overflow:auto;padding:14px;
+  box-shadow:0 18px 48px rgba(15,23,42,.22)}
+.pdf-card h3{font-size:14px;font-weight:600;margin-bottom:12px}
+.pdf-row{margin-bottom:11px}
+.pdf-row .lab{margin-bottom:6px}
+.pdf-hint{font-size:11.5px;line-height:1.5;color:var(--dim);background:#f7f8fa;
+  border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:2px 0 12px}
+.pdf-act{display:flex;gap:8px;justify-content:flex-end}
+.pdf-act .btn{height:34px;padding:0 14px;font-size:13px}
+html.ui-mobile .pdf-card{padding:16px}
+html.ui-mobile .pdf-act .btn{height:40px;flex:1;font-size:14px}
+
 /* ---------- 用料 ---------- */
 .bom{font-size:12px}
 .bom table{width:100%;border-collapse:collapse}
@@ -685,6 +702,29 @@ html.ui-mobile #mSheet::before{content:"";display:block;width:36px;height:4px;bo
     <button id="mReset" class="wide">重置裁剪</button>
   </div>
   <button class="m-sheet-cancel" id="mSheetCancel">取消</button>
+</div>
+
+<!-- 施工图导出选项 -->
+<div id="pdfModal" role="dialog" aria-label="导出施工图选项">
+  <div class="pdf-card">
+    <h3>导出施工图（PDF）</h3>
+    <div class="pdf-row">
+      <div class="lab">导出方式</div>
+      <div class="seg" id="pdfModeSeg">
+        <button type="button" data-mode="whole">整块导出</button>
+        <button type="button" data-mode="split">分块导出</button>
+      </div>
+    </div>
+    <div class="pdf-row" id="pdfSplitRow">
+      <div class="lab">分块数量（横×纵）</div>
+      <select id="selPdfSplit"></select>
+    </div>
+    <div class="pdf-hint" id="pdfHint"></div>
+    <div class="pdf-act">
+      <button class="btn" id="pdfCancel">取消</button>
+      <button class="btn primary" id="pdfGo">导出</button>
+    </div>
+  </div>
 </div>
 
 <!-- 色卡弹窗 -->
@@ -2273,7 +2313,7 @@ $('#btnReset').addEventListener('click', ()=>{ if (S.iw) fitCrop(); });
 
 $('#btnPng').addEventListener('click', ()=>{
   if (!S.cells.length) return;
-  const N=S.size, P=16;
+  const N=S.size, showCode=!!S.showCode, P=showCode?28:16;
   const c=document.createElement('canvas');
   c.width=N*P; c.height=N*P;
   const x=c.getContext('2d');
@@ -2286,12 +2326,36 @@ $('#btnPng').addEventListener('click', ()=>{
     x.fillStyle = col?col.hex:'#f0f';
     x.fillRect(k*P,y*P,P,P);
   }
-  x.strokeStyle='rgba(0,0,0,.12)'; x.lineWidth=1;
-  for (let i=0;i<=N;i++){
-    x.beginPath(); x.moveTo(i*P+.5,0); x.lineTo(i*P+.5,N*P); x.stroke();
-    x.beginPath(); x.moveTo(0,i*P+.5); x.lineTo(N*P,i*P+.5); x.stroke();
+  // 网格 + 每 10 格粗线（与预览一致，方便数格）
+  const gridOn = S.showGrid!==false || showCode;
+  if (gridOn){
+    x.strokeStyle='rgba(0,0,0,.12)'; x.lineWidth=1;
+    for (let i=0;i<=N;i++){
+      x.beginPath(); x.moveTo(i*P+.5,0); x.lineTo(i*P+.5,N*P); x.stroke();
+      x.beginPath(); x.moveTo(0,i*P+.5); x.lineTo(N*P,i*P+.5); x.stroke();
+    }
+    x.strokeStyle='rgba(0,0,0,.32)'; x.lineWidth=Math.max(1.2, P*0.06);
+    for (let i=0;i<=N;i+=10){
+      x.beginPath(); x.moveTo(i*P+.5,0); x.lineTo(i*P+.5,N*P); x.stroke();
+      x.beginPath(); x.moveTo(0,i*P+.5); x.lineTo(N*P,i*P+.5); x.stroke();
+    }
   }
-  c.toBlob(blob=>{ if (blob) saveBlob(blob, `拼豆_${N}x${N}_${S.brand}.png`); }, 'image/png');
+  // 勾了「色号」时导出也带色号（字号按格子宽度自适应，4 字符色号也放得下）
+  if (showCode){
+    x.textAlign='center'; x.textBaseline='middle';
+    for (let y=0;y<N;y++) for (let k=0;k<N;k++){
+      const code=S.cells[y][k]; if(!code) continue;
+      const col=map[code]; if(!col) continue;
+      let fs=Math.min(13, P*0.44);
+      x.font=`500 ${fs}px ui-monospace,Consolas,monospace`;
+      const tw=x.measureText(col.code).width;
+      if (tw > P-4){ fs=Math.max(6, fs*(P-4)/tw); x.font=`500 ${fs}px ui-monospace,Consolas,monospace`; }
+      const L=0.299*col.r+0.587*col.g+0.114*col.b;
+      x.fillStyle = L>150 ? 'rgba(0,0,0,.66)' : 'rgba(255,255,255,.9)';
+      x.fillText(col.code, k*P+P/2, y*P+P/2+0.5);
+    }
+  }
+  c.toBlob(blob=>{ if (blob) saveBlob(blob, `拼豆_${N}x${N}_${S.brand}${showCode?'_色号':''}.png`); }, 'image/png');
 });
 
 $('#btnCsv').addEventListener('click', ()=>{
@@ -2367,18 +2431,115 @@ $('#fileProj').addEventListener('change', e=>{
 });
 
 /* ==================== 施工图（打印 PDF） ==================== */
+function pdfSplitAxis(N, K){
+  const base = Math.floor(N/K), rem = N%K, out = [];
+  let at = 0;
+  for (let i=0;i<K;i++){
+    const len = base + (i < rem ? 1 : 0);
+    out.push([at, at+len]);
+    at += len;
+  }
+  return out;
+}
+function pdfMetrics(N, K){
+  const parts = pdfSplitAxis(N, K);
+  const maxPart = Math.max(...parts.map(([a,b])=>b-a));
+  const cellMM = Math.min(6.2, 174/maxPart);
+  return {parts, maxPart, cellMM};
+}
+// 规格建议：≤36 格整块 1 页就够清楚；更大的按每块 ≤26 格切，保持 6.2mm 大格与色号可读
+function pdfRecommend(N){
+  const K = Math.max(2, Math.ceil(N/26));
+  return N <= 36 ? {mode:'whole', k:K} : {mode:'split', k:K};
+}
+const pdfState = {mode:'split', k:2};
+function syncPdfDialog(){
+  const N=S.size, rec=pdfRecommend(N);
+  [...$('#pdfModeSeg').children].forEach(b=>b.classList.toggle('on', b.dataset.mode===pdfState.mode));
+  $('#pdfSplitRow').style.display = pdfState.mode==='split' ? 'block' : 'none';
+  let hint='';
+  if (pdfState.mode==='whole'){
+    const cell = Math.min(6.2, 174/N);
+    if (rec.mode==='whole'){
+      hint = `当前 ${N}×${N}：整块 1 页，每格约 ${cell.toFixed(1)}mm，色号可读，推荐整块导出。`;
+    } else {
+      const rm = pdfMetrics(N, rec.k);
+      hint = `当前 ${N}×${N}：整块 1 页每格只有约 ${cell.toFixed(1)}mm，色号会很难看清；推荐分块 ${rec.k}×${rec.k}（每块最大 ${rm.maxPart}×${rm.maxPart} 格，约 ${rm.cellMM.toFixed(1)}mm/格）。`;
+    }
+  } else {
+    const K=pdfState.k, m=pdfMetrics(N,K);
+    hint = `${K}×${K} 均分，最多 ${K*K} 块（空白块自动省略）· 每块最大 ${m.maxPart}×${m.maxPart} 格 · 每格约 ${m.cellMM.toFixed(1)}mm`;
+    if (rec.mode==='split' && K===rec.k) hint += ' · 推荐';
+    else if (rec.mode==='whole') hint += ' · 该规格整块 1 页更省纸（推荐整块）';
+    else if (K < rec.k) hint += ` · 推荐 ${rec.k}×${rec.k}（每格约 ${pdfMetrics(N,rec.k).cellMM.toFixed(1)}mm 更清楚）`;
+  }
+  $('#pdfHint').textContent = hint;
+}
+function openPdfDialog(){
+  const N=S.size, rec=pdfRecommend(N);
+  pdfState.mode = rec.mode; pdfState.k = rec.k;
+  const sel = $('#selPdfSplit');
+  sel.innerHTML = '';
+  const kMax = Math.max(2, rec.k);
+  for (let k=2;k<=kMax;k++){
+    const m = pdfMetrics(N,k);
+    const o = document.createElement('option');
+    o.value = String(k);
+    o.textContent = `${k}×${k}（${k*k} 块）· 每块 ${m.maxPart} 格 · ${m.cellMM.toFixed(1)}mm` + (rec.mode==='split' && k===rec.k ? ' ★推荐' : '');
+    sel.appendChild(o);
+  }
+  sel.value = String(pdfState.k);
+  syncPdfDialog();
+  $('#pdfModal').classList.add('on');
+}
+function closePdfDialog(){ $('#pdfModal').classList.remove('on'); }
+$('#pdfModeSeg').addEventListener('click', e=>{
+  const b = e.target.closest('button'); if (!b) return;
+  pdfState.mode = b.dataset.mode; syncPdfDialog();
+});
+$('#selPdfSplit').addEventListener('change', e=>{ pdfState.k = +e.target.value; syncPdfDialog(); });
+$('#pdfCancel').addEventListener('click', closePdfDialog);
+$('#pdfModal').addEventListener('click', e=>{ if (e.target === $('#pdfModal')) closePdfDialog(); });
+document.addEventListener('keydown', e=>{ if (e.key === 'Escape') closePdfDialog(); });
+$('#pdfGo').addEventListener('click', ()=>{ closePdfDialog(); exportPdf(pdfState.mode, pdfState.k); });
+
 $('#btnPdf').addEventListener('click', ()=>{
   if ((window.__ENV__ || {}).wechat){
     if (window.__showWxGuide) window.__showWxGuide('微信内置浏览器无法打开打印页和另存 PDF，导出施工图请在系统浏览器里进行。');
     return;
   }
   if (!S.cells.length) return;
+  openPdfDialog();
+});
+
+function exportPdf(mode, K){
+  if (!S.cells.length) return;
   const N=S.size, map=byCode[S.brand];
-  const CH = 26;                                  // 每页 26×26
-  const pages = Math.ceil(N/CH);
-  const cellMM = 6.2;                             // 每格 6.2mm → 26 格 ≈ 161mm
   let cntTotal = 0;
   for (const row of S.cells) for (const c of row) if (c) cntTotal++;
+
+  let blocks = [], cellMM, modeMeta = '';
+  if (mode === 'whole'){
+    cellMM = Math.min(6.2, 174/N);
+    blocks = [{y0:0, y1:N, x0:0, x1:N, solid:cntTotal}];
+    modeMeta = `整块导出 · 1 页 · 每格约 ${cellMM.toFixed(1)}mm`;
+  } else {
+    const met = pdfMetrics(N, K);
+    cellMM = met.cellMM;
+    const xs = met.parts, ys = met.parts;
+    for (let by=0; by<ys.length; by++){
+      for (let bx=0; bx<xs.length; bx++){
+        const y0=ys[by][0], y1=ys[by][1], x0=xs[bx][0], x1=xs[bx][1];
+        let solid=0;
+        for (let y=y0;y<y1;y++) for (let x=x0;x<x1;x++) if (S.cells[y][x]) solid++;
+        if (solid >= 6) blocks.push({y0,y1,x0,x1,solid});
+      }
+    }
+    modeMeta = `分块导出 ${K}×${K} 均分 · 实际 ${blocks.length} 页（空白块省略）· 每格约 ${cellMM.toFixed(1)}mm`;
+  }
+
+  const fontMM = Math.min(1.9, Math.max(0.55, cellMM*0.25));
+  const axisMM = Math.min(2.4, Math.max(0.9, cellMM*0.32));
   let html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>拼豆施工图 ${N}×${N}</title>
   <style>
   @page{size:A4 portrait;margin:12mm}
@@ -2389,29 +2550,21 @@ $('#btnPdf').addEventListener('click', ()=>{
   h1{font-size:15px;margin:0 0 3px}
   .meta{font-size:10px;color:#666;margin-bottom:8px}
   table{border-collapse:collapse;table-layout:fixed}
-  td{width:${cellMM}mm;height:${cellMM}mm;border:.2mm solid #999;font-size:5.6px;
-    text-align:center;vertical-align:middle;overflow:hidden;font-family:Consolas,monospace}
-  .rh{width:8mm;font-size:8px;color:#444;border:none;background:none;text-align:right;padding-right:2mm}
-  .ch{font-size:7px;color:#444;border:none;background:none;height:6mm;padding-bottom:1mm}
+  td{width:${cellMM.toFixed(2)}mm;height:${cellMM.toFixed(2)}mm;border:.2mm solid #999;
+    font-size:${fontMM.toFixed(2)}mm;text-align:center;vertical-align:middle;overflow:hidden;
+    font-family:Consolas,monospace;line-height:1}
+  .rh{width:8mm;font-size:${axisMM.toFixed(2)}mm;color:#444;border:none;background:none;
+    text-align:right;padding-right:2mm}
+  .ch{font-size:${axisMM.toFixed(2)}mm;color:#444;border:none;background:none;
+    height:5mm;padding-bottom:1mm;line-height:1}
   .bom{columns:3;font-size:9px;margin-top:10px;column-gap:8mm}
   .bom div{break-inside:avoid;padding:1px 0}
   .sw{display:inline-block;width:7px;height:7px;border:.2mm solid #888;vertical-align:-1px;margin-right:3px}
   </style></head><body>`;
 
-  // 先收集有内容的块，空块不浪费纸
-  const blocks = [];
-  for (let by=0; by<pages; by++){
-    for (let bx=0; bx<pages; bx++){
-      const y0=by*CH, x0=bx*CH, y1=Math.min(N,y0+CH), x1=Math.min(N,x0+CH);
-      let solid = 0;
-      for (let y=y0;y<y1;y++) for (let x=x0;x<x1;x++) if (S.cells[y][x]) solid++;
-      if (solid >= 6) blocks.push({y0,y1,x0,x1,solid});
-    }
-  }
-
   // 第 0 页：总览 + 用料
   html += `<div class="pg"><h1>拼豆图纸 · ${N}×${N} · ${S.brand.toUpperCase()}</h1>
-    <div class="meta">共 ${cntTotal} 颗 · 分 ${blocks.length} 块 · 每块最多 ${CH}×${CH}</div><div id="ov"></div><h1 style="margin-top:12px">用料清单</h1><div class="bom">`;
+    <div class="meta">共 ${cntTotal} 颗 · ${modeMeta}</div><div id="ov"></div><h1 style="margin-top:12px">用料清单</h1><div class="bom">`;
   const cnt=new Map();
   for (const row of S.cells) for (const c of row){ if(!c) continue; cnt.set(c,(cnt.get(c)||0)+1); }
   for (const [code,n] of [...cnt.entries()].sort((a,b)=>b[1]-a[1])){
@@ -2420,11 +2573,12 @@ $('#btnPdf').addEventListener('click', ()=>{
   }
   html += `</div></div>`;
 
-  // 分块页
+  // 图纸页（整块 1 页 / 分块每块 1 页）
   blocks.forEach((bk, i)=>{
     const {y0,y1,x0,x1} = bk;
-    html += `<div class="pg"><h1>第 ${i+1} / ${blocks.length} 块</h1>
-      <div class="meta">行 ${y0+1}–${y1} · 列 ${x0+1}–${x1} · 本块 ${bk.solid} 颗</div><table>`;
+    const title = mode === 'whole' ? `整块图纸（${N}×${N}）` : `第 ${i+1} / ${blocks.length} 块`;
+    const sub = `行 ${y0+1}–${y1} · 列 ${x0+1}–${x1} · ${y1-y0}×${x1-x0} 格 · 本块 ${bk.solid} 颗`;
+    html += `<div class="pg"><h1>${title}</h1><div class="meta">${sub}</div><table>`;
     html += `<tr><td class="ch"></td>`;
     for (let x=x0;x<x1;x++) html+=`<td class="ch">${x+1}</td>`;
     html += `</tr>`;
@@ -2434,7 +2588,9 @@ $('#btnPdf').addEventListener('click', ()=>{
         const code=S.cells[y][x];
         if (!code){ html += `<td style="background:#fff;color:#ccc">·</td>`; continue; }
         const c=map[code];
-        html += `<td style="background:${c?c.hex:'#f0f'}">${code}</td>`;
+        const L = c ? (0.299*c.r+0.587*c.g+0.114*c.b) : 0;
+        const fg = L>150 ? '#111' : '#fff';
+        html += `<td style="background:${c?c.hex:'#f0f'};color:${fg}">${code}</td>`;
       }
       html += `</tr>`;
     }
@@ -2465,7 +2621,7 @@ $('#btnPdf').addEventListener('click', ()=>{
       w.document.title = `拼豆施工图 ${N}x${N}`;
     }catch(e){}
   }, 120);
-});
+}
 
 /* ==================== 启动 ==================== */
 setTimeout(()=>{
