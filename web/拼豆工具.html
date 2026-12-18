@@ -457,6 +457,7 @@ html.ui-mobile #mSheet::before{content:"";display:block;width:36px;height:4px;bo
       <div class="prebox" id="preBox">
         <div class="row">
           <button class="btn sm" id="btnBgCut" disabled title="删掉从四边连通的背景色">去除背景</button>
+          <button class="btn sm" id="btnSubject" disabled title="自动抠出主体，去掉背景上的波点、水印等孤立碎块">抠出主体</button>
           <button class="btn sm" id="btnTrim" disabled title="裁掉四周透明或纯色空白">裁空白边</button>
           <button class="btn sm" id="btnPreReset" disabled title="回到刚导入时的原图">还原原图</button>
         </div>
@@ -464,7 +465,7 @@ html.ui-mobile #mSheet::before{content:"";display:block;width:36px;height:4px;bo
           <div class="lab" style="margin-bottom:4px">背景容差 <b id="vBgTol">30</b></div>
           <input type="range" id="rngBgTol" min="4" max="80" step="1" value="30">
         </div>
-        <div class="hint" id="preHint">「去背景」只删与图像边缘连通的相近颜色，人物内部的白色不会动；透明 PNG 可直接「裁空白边」。</div>
+        <div class="hint" id="preHint">「去除背景」只删与边缘连通的背景色；背景带波点、花纹时用「抠出主体」只保留主体并去掉孤立碎块；透明 PNG 可直接「裁空白边」。</div>
       </div>
       <div class="row">
         <div>
@@ -1020,7 +1021,7 @@ function loadFile(file){
     oc.width = S.origW; oc.height = S.origH;
     oc.getContext('2d').drawImage(srcImg, 0, 0);
     S.origCv = oc; S.workCv = null;
-    S.pre = { bgTol: null, trim: false }; S.preStat = null;
+    S.pre = { bgTol: null, trim: false, subject: false, _autoTol: false }; S.preStat = null;
     S._lastRect = null;
     preUI();
     srcImg.style.display = 'block';
@@ -1082,7 +1083,7 @@ function drawSrc(){
 }
 
 /* ==================== 原图预处理：去背景 / 裁空白边 ==================== */
-const PRE_HINT = '「去背景」只删与图像边缘连通的相近颜色，人物内部的白色不会动；透明 PNG 可直接「裁空白边」。';
+const PRE_HINT = '「去除背景」只删与边缘连通的背景色；背景带波点、花纹时用「抠出主体」只保留主体并去掉孤立碎块；透明 PNG 可直接「裁空白边」。';
 
 // 从四条边向内泛洪：把与边缘连通、颜色相近的像素标为背景
 function floodBorderBg(d, w, h, tol){
@@ -1108,11 +1109,130 @@ function floodBorderBg(d, w, h, tol){
   return {mask, seedOf, cnt};
 }
 
-function removeBgPixels(imgd, w, h, tol){
+// 方形结构元腐蚀 / 膨胀（可分离为水平 + 垂直两遍，O(n)）
+function erodeMask(mask, w, h, r){
+  const n=w*h, win=2*r+1, a=new Uint8Array(n), b=new Uint8Array(n);
+  for (let y=0;y<h;y++){
+    const row=y*w; let run=0;
+    for (let x=0;x<w;x++){
+      if (mask[row+x]) run++; else run=0;
+      if (run>=win) a[row+x-r]=1;
+    }
+  }
+  for (let x=0;x<w;x++){
+    let run=0;
+    for (let y=0;y<h;y++){
+      if (a[y*w+x]) run++; else run=0;
+      if (run>=win) b[(y-r)*w+x]=1;
+    }
+  }
+  return b;
+}
+function dilateMask(mask, w, h, r){
+  const n=w*h, reach=r+1, a=new Uint8Array(n), b=new Uint8Array(n);
+  for (let y=0;y<h;y++){
+    const row=y*w; let run=0;
+    for (let x=0;x<w;x++){ if (mask[row+x]) run=reach; if (run>0){ a[row+x]=1; run--; } }
+    run=0;
+    for (let x=w-1;x>=0;x--){ if (mask[row+x]) run=reach; if (run>0){ a[row+x]=1; run--; } }
+  }
+  for (let x=0;x<w;x++){
+    let run=0;
+    for (let y=0;y<h;y++){ if (a[y*w+x]) run=reach; if (run>0){ b[y*w+x]=1; run--; } }
+    run=0;
+    for (let y=h-1;y>=0;y--){ if (a[y*w+x]) run=reach; if (run>0){ b[y*w+x]=1; run--; } }
+  }
+  return b;
+}
+// 开运算去掉贴在主体轮廓上的小碎点（波点/水印残边）：erode → dilate → 原图内恢复 2px 轮廓
+function cleanProtrusions(mask, w, h, r){
+  const n=w*h;
+  const opened = dilateMask(erodeMask(mask, w, h, r), w, h, r);
+  let cur = opened;
+  for (let s=0;s<2;s++){
+    const nx = dilateMask(cur, w, h, 1);
+    for (let p=0;p<n;p++) if (!mask[p]) nx[p]=0;
+    cur = nx;
+  }
+  return cur;
+}
+// 前景连通域过滤：只保留主体（最大块 + 面积 ≥ 最大块 5% 的块），去掉背景波点、水印等孤立碎块；
+// allowOpen 时再清理贴边小碎点（不透明背景图用）。调用前背景已置 alpha=0，只剩前景像素。
+function filterSmallBlobs(d, w, h, allowOpen){
+  const n = w*h;
+  const label = new Int32Array(n);
+  const stack = new Int32Array(n);
+  const sizes = [0];
+  let cur = 0;
+  for (let p=0;p<n;p++){
+    if (d[p*4+3] < 128 || label[p]) continue;
+    cur++;
+    let sp = 0, cnt = 0;
+    label[p] = cur; stack[sp++] = p;
+    while (sp){
+      const q = stack[--sp]; cnt++;
+      const y = (q/w)|0, x = q - y*w;
+      const y0 = y>0 ? y-1 : y, y1 = y<h-1 ? y+1 : y;
+      const x0 = x>0 ? x-1 : x, x1 = x<w-1 ? x+1 : x;
+      for (let ny=y0;ny<=y1;ny++){
+        const row = ny*w;
+        for (let nx=x0;nx<=x1;nx++){
+          const r = row+nx;
+          if (label[r] || d[r*4+3] < 128) continue;
+          label[r] = cur; stack[sp++] = r;
+        }
+      }
+    }
+    sizes[cur] = cnt;
+  }
+  let removed = 0, removedBlobs = 0, edgeRemoved = 0, openR = 0, keptBlobs = 0;
+  if (cur === 0) return {blobs:0, removedBlobs:0, removed:0, edgeRemoved:0, openR:0};
+  let max = 0;
+  for (let i=1;i<=cur;i++) if (sizes[i] > max) max = sizes[i];
+  const thr = Math.max(64, max*0.05);
+  for (let i=1;i<=cur;i++){
+    if (sizes[i] < thr){ removed += sizes[i]; removedBlobs++; } else keptBlobs++;
+  }
+  if (removedBlobs){
+    for (let p=0;p<n;p++){
+      const l = label[p];
+      if (l && sizes[l] < thr) d[p*4+3] = 0;
+    }
+  }
+  // 贴边小碎点清理（仅不透明图；开运算清掉的像素超过保留前景 3% 时视为细长主体，放弃清理）
+  if (allowOpen && keptBlobs){
+    let keptPx = 0;
+    for (let i=1;i<=cur;i++) if (sizes[i] >= thr) keptPx += sizes[i];
+    const r = Math.max(2, Math.min(14, Math.round(Math.min(w,h)*0.0085)));
+    if (r >= 2 && keptPx > 0){
+      const keep = new Uint8Array(n);
+      for (let p=0;p<n;p++){
+        const l = label[p];
+        if (l && sizes[l] >= thr) keep[p] = 1;
+      }
+      const cleaned = cleanProtrusions(keep, w, h, r);
+      let cut = 0;
+      for (let p=0;p<n;p++) if (keep[p] && !cleaned[p]) cut++;
+      if (cut > 0 && cut <= keptPx*0.03){
+        for (let p=0;p<n;p++) if (keep[p] && !cleaned[p]) d[p*4+3] = 0;
+        edgeRemoved = cut; openR = r; removed += cut;
+      }
+    }
+  }
+  return {blobs:cur, removedBlobs, removed, edgeRemoved, openR};
+}
+
+function removeBgPixels(imgd, w, h, tol, subject){
   const d = imgd.data, n = w*h;
   let trans = 0;
   for (let p=0;p<n;p++) if (d[p*4+3] < 128) trans++;
-  if (trans > n*0.05) return {skipped:true};   // 本来就是透明底
+  const isTrans = trans > n*0.05;
+  if (isTrans && !subject) return {skipped:true};   // 本来就是透明底
+  if (isTrans){
+    // 透明底 + 抠主体：直接在已有 alpha 上做连通域过滤
+    const cut = filterSmallBlobs(d, w, h, false);
+    return {pct: cut.removed/n*100, removed: cut.removed, cut};
+  }
   const {mask, seedOf} = floodBorderBg(d, w, h, tol);
   // 收边：贴着背景、颜色又很接近背景的 1px 抗锯齿边一起清掉，避免换底后留白边
   const tolE = tol*1.6, tolE2 = tolE*tolE;
@@ -1131,7 +1251,12 @@ function removeBgPixels(imgd, w, h, tol){
     const dr=d[i]-d[j], dg=d[i+1]-d[j+1], db=d[i+2]-d[j+2];
     if (dr*dr+dg*dg+db*db <= tolE2){ d[p*4+3]=0; removed++; }
   }
-  return {pct: removed/(w*h)*100, removed};
+  let cut = null;
+  if (subject){
+    cut = filterSmallBlobs(d, w, h, true);
+    removed += cut.removed;
+  }
+  return {pct: removed/(w*h)*100, removed, cut};
 }
 
 // 求内容包围盒：有透明像素按 alpha 判，整张不透明则按「从边缘连通的纯色」判
@@ -1165,26 +1290,35 @@ function trimBlankBounds(cv){
 function preUI(){
   const has = !!S.origCv;
   $('#btnBgCut').disabled = !has;
+  $('#btnSubject').disabled = !has;
   $('#btnTrim').disabled = !has;
   $('#btnPreReset').disabled = !has;
   if (!has){
     $('#bgCutRow').style.display = 'none';
-    $('#btnBgCut').classList.remove('on'); $('#btnTrim').classList.remove('on');
+    $('#btnBgCut').classList.remove('on'); $('#btnSubject').classList.remove('on'); $('#btnTrim').classList.remove('on');
     $('#preHint').textContent = PRE_HINT;
     return;
   }
-  const on = S.pre.bgTol != null;
+  const on = S.pre.bgTol != null || S.pre.subject;
   $('#bgCutRow').style.display = on ? 'block' : 'none';
-  if (on){ $('#rngBgTol').value = S.pre.bgTol; $('#vBgTol').textContent = S.pre.bgTol; }
-  $('#btnBgCut').classList.toggle('on', on);
+  const tolShown = S.pre.bgTol != null ? S.pre.bgTol : (+$('#rngBgTol').value || 30);
+  if (on){ $('#rngBgTol').value = tolShown; $('#vBgTol').textContent = tolShown; }
+  $('#btnBgCut').classList.toggle('on', S.pre.bgTol != null && !S.pre.subject);
+  $('#btnSubject').classList.toggle('on', !!S.pre.subject);
   $('#btnTrim').classList.toggle('on', !!S.pre.trim);
   const st = S.preStat || {};
   let msg = '';
-  if (st.bgSkip){
+  if (st.bgSkip && !st.cut){
     msg = '这张图本来就是透明底，不需要去背景；可直接「裁空白边」。';
-  } else if (on){
-    if (st.bgPct != null) msg = `已去除背景 ${st.bgPct.toFixed(1)}%（容差 ${S.pre.bgTol}）。不满意可拖动容差；主体贴到图像边缘的部分可能被一起删掉。`;
-    else msg = '正在处理…';
+  } else if (on || S.pre.subject){
+    const tolTxt = st.tol != null ? st.tol : tolShown;
+    if (st.cut){
+      msg = `已抠出主体：去掉 ${st.cut.removedBlobs} 个孤立碎块${st.cut.edgeRemoved ? `、清理贴边碎点 ${st.cut.edgeRemoved} 像素` : ''}${st.cut.blobs ? `（保留 ${Math.max(1, st.cut.blobs - st.cut.removedBlobs)} 个主体块）` : ''}，共去除 ${st.bgPct != null ? st.bgPct.toFixed(1) : '0.0'}%（容差 ${tolTxt}）。`;
+    } else if (st.bgPct != null){
+      msg = `已去除背景 ${st.bgPct.toFixed(1)}%（容差 ${tolTxt}）。不满意可拖动容差；主体贴到图像边缘的部分可能被一起删掉。`;
+    } else {
+      msg = '正在处理…';
+    }
   }
   if (st.trimmed){
     if (st.trimmed.noop) msg += (msg?' ':'') + '四周没有可裁的空白。';
@@ -1198,21 +1332,23 @@ let preToken = 0;
 function applyPre(resetCrop){
   if (!S.origCv) return;
   const token = ++preToken;
-  const bgTol = S.pre.bgTol, doTrim = !!S.pre.trim;
+  const bgTol = S.pre.bgTol, doTrim = !!S.pre.trim, subject = !!S.pre.subject;
   const W = S.origW, H = S.origH;
-  if (bgTol != null && W*H > 16e6){
-    alert('这张图太大了（超过 1600 万像素），去背景容易卡死，请先缩小图片再用。');
-    S.pre.bgTol = null; preUI(); return;
+  if ((bgTol != null || subject) && W*H > 16e6){
+    alert('这张图太大了（超过 1600 万像素），去背景 / 抠主体容易卡死，请先缩小图片再用。');
+    S.pre.bgTol = null; S.pre.subject = false; preUI(); return;
   }
   let cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   const cx = cv.getContext('2d', {willReadFrequently:true});
   cx.drawImage(S.origCv, 0, 0);
-  const stat = { bgPct:null, bgSkip:false, trimmed:null };
-  if (bgTol != null){
+  const stat = { bgPct:null, bgSkip:false, cut:null, trimmed:null };
+  if (bgTol != null || subject){
     const id = cx.getImageData(0, 0, W, H);
-    const r = removeBgPixels(id, W, H, bgTol);
-    if (r.skipped){ stat.bgSkip = true; S.pre.bgTol = null; }   // 透明底：自动退出"去背景"状态
-    else { cx.putImageData(id, 0, 0); stat.bgPct = r.pct; }
+    const useTol = bgTol != null ? bgTol : (+$('#rngBgTol').value || 30);
+    stat.tol = useTol;
+    const r = removeBgPixels(id, W, H, useTol, subject);
+    if (r.skipped){ stat.bgSkip = true; S.pre.bgTol = null; S.pre.subject = false; }   // 透明底：自动退出"去背景"状态
+    else { cx.putImageData(id, 0, 0); stat.bgPct = r.pct; stat.cut = r.cut || null; }
   }
   if (doTrim){
     const t = trimBlankBounds(cv);
@@ -1246,13 +1382,31 @@ function applyPre(resetCrop){
 
 $('#btnBgCut').addEventListener('click', ()=>{
   if (!S.origCv) return;
-  if (S.pre.bgTol == null){
+  if (S.pre.subject){
+    // 从「抠出主体」退回普通「去除背景」
+    S.pre.subject = false; S.pre._autoTol = false;
+    if (S.pre.bgTol == null) S.pre.bgTol = +$('#rngBgTol').value || 30;
+    S.preStat = null;
+    applyPre(S.pre.trim);
+  } else if (S.pre.bgTol == null){
     S.pre.bgTol = +$('#rngBgTol').value || 30;
     applyPre(S.pre.trim);
   } else {
     S.pre.bgTol = null; S.preStat = null;
     applyPre(S.pre.trim);
   }
+});
+$('#btnSubject').addEventListener('click', ()=>{
+  if (!S.origCv) return;
+  S.pre.subject = !S.pre.subject;
+  if (S.pre.subject){
+    if (S.pre.bgTol == null){ S.pre.bgTol = +$('#rngBgTol').value || 30; S.pre._autoTol = true; }
+    else S.pre._autoTol = false;
+  } else if (S.pre._autoTol){
+    S.pre.bgTol = null; S.pre._autoTol = false;
+  }
+  S.preStat = null;
+  applyPre(S.pre.trim);
 });
 $('#btnTrim').addEventListener('click', ()=>{
   if (!S.origCv) return;
@@ -1261,7 +1415,7 @@ $('#btnTrim').addEventListener('click', ()=>{
 });
 $('#btnPreReset').addEventListener('click', ()=>{
   if (!S.origCv) return;
-  S.pre = { bgTol:null, trim:false }; S.preStat = null;
+  S.pre = { bgTol:null, trim:false, subject:false, _autoTol:false }; S.preStat = null;
   applyPre(true);
 });
 const applyTolDeb = debounce(()=>{ if (S.pre.bgTol != null) applyPre(S.pre.trim); }, 160);
