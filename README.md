@@ -1,19 +1,23 @@
 # 拼豆图纸工具（BanG Dream! 十周年 78×78 等）
 
-拼豆图纸生成器：浏览器单文件 HTML、Windows 便携版 exe，以及 Android / iOS 通用的 PWA。默认参数：78×78、MARD 色卡、45 色、CIEDE2000、中位数采样、pct 22、sat 1.10、con 1.00、邻域清噪。
+拼豆图纸生成器：浏览器单文件 HTML、Windows 便携版 exe。网页版会自动识别 PC / 手机浏览器并切到手机布局，在微信里打开会提示到系统浏览器打开。默认参数：78×78、MARD 色卡、45 色、CIEDE2000、中位数采样、pct 22、sat 1.10、con 1.00、邻域清噪。
 
 ## 下载（按设备选一个）
 
-| 平台 | 下载 / 入口 | 说明 |
+| 平台 | 下载 | 说明 |
 |---|---|---|
 | Windows 10/11 x64（exe） | [pindou-tool_v1.1.0_win-x64.exe](https://github.com/siyerogue/pindou-tool/releases/latest/download/pindou-tool_v1.1.0_win-x64.exe) | 便携版，双击即用、免安装；约 71 MB |
-| 网页版（桌面浏览器） | [pindou-tool_v1.1.0_web.html](https://github.com/siyerogue/pindou-tool/releases/latest/download/pindou-tool_v1.1.0_web.html) | 单文件 HTML，约 117 KB，离线可用（不含 PWA 安装） |
-| Android（PWA） | [打开 PWA 站点](https://siyerogue.github.io/pindou-tool/pwa/) ・ [pindou-tool_v1.1.0_pwa.zip](https://github.com/siyerogue/pindou-tool/releases/latest/download/pindou-tool_v1.1.0_pwa.zip) | Chrome 打开站点 → 顶部「安装应用」；zip 为自托管部署包 |
-| iOS / iPadOS（PWA） | [打开 PWA 站点](https://siyerogue.github.io/pindou-tool/pwa/) ・ [同一份 pwa.zip](https://github.com/siyerogue/pindou-tool/releases/latest/download/pindou-tool_v1.1.0_pwa.zip) | Safari 打开 → 分享 → 添加到主屏幕 |
+| 网页版（PC / 手机浏览器） | [pindou-tool_v1.1.0_web.html](https://github.com/siyerogue/pindou-tool/releases/latest/download/pindou-tool_v1.1.0_web.html) | 单文件 HTML，约 135 KB，离线可用 |
 
 全部版本见 [Releases](https://github.com/siyerogue/pindou-tool/releases/latest)。
 
-> Android 与 iOS 共用同一份 PWA（装法不同），不需要两个包。exe 未做代码签名，Windows 可能弹 SmartScreen，点「更多信息 → 仍要运行」。PWA 安装与离线需要 HTTPS（GitHub Pages 已满足）。
+> exe 未做代码签名，Windows 可能弹 SmartScreen，点「更多信息 → 仍要运行」。Android / iOS 的安装版适配（PWA）暂缓，不提供 pwa.zip。
+
+## 手机浏览器怎么用
+
+- **Android**：把 HTML 存到手机，在文件管理里用 Chrome 或系统浏览器打开即可；微信里点右上角 `···` →「用其他应用打开」→ 选浏览器。
+- **iOS / iPadOS**：把 HTML 放到一个网页地址（任意 HTTPS 静态托管或电脑局域网服务），用 Safari 打开；「文件」App 直接预览 HTML 不执行脚本。微信里点右上角 `···` →「在默认浏览器中打开」。
+- 手机浏览器会自动识别为手机端：顶栏「导入图片 + 更多」，底部 4 个 tab（原图 / 图纸 / 参数 / 用料），色卡选择为底部抽屉，导出在「更多」里。
 
 ## 功能
 
@@ -26,18 +30,16 @@
 - **裁切**：拖动原图上的裁切框，只框头部，框越紧脸越大。
 - **导出**：成品 PNG（含网格）、用料 CSV、工程 JSON（可再次打开继续改）、施工图打印页（按 26×26 分块）。
 - **可手工改格**：预览区点任意格子换色，改完再导出。
-- **移动端 PWA**：可安装到桌面（Android WebAPK / iOS 添加到主屏幕）、Service Worker 离线缓存、触控手柄加大、禁止拖动缩放、安全区适配。
+- **手机浏览器适配**：自动识别 PC / 手机（`?ui=mobile`、`?ui=pc` 可强制）；触控手柄放大、禁止拖动缩放、横竖屏不跑位、安全区适配。
+- **微信内置浏览器引导**：识别到微信时按 iPhone / Android 和本地文件 / 网页链接给出跳转步骤，导出与施工图在微信内会被拦截并提示。
 
 ## 目录结构
 
 ```
-pwa/                   可部署的 PWA 站点（index.html + manifest.webmanifest + sw.js + icons/）
 web/拼豆工具.html       单文件网页版
 electron/              Electron 打包源码（main.js / index.html / package.json / icon.ico）
 dist/                  本地产物（已加入 .gitignore，正式下载走 Releases）
 ```
-
-GitHub Pages 部署方式：仓库 Settings → Pages → Source 选 `main` 分支根目录，站点地址即 `https://siyerogue.github.io/pindou-tool/pwa/`。
 
 ## 从源码运行 / 重新打包
 
@@ -51,8 +53,6 @@ npm install
 npm start        # 本地运行
 npm run dist     # 打包 portable exe 到 release/
 ```
-
-PWA：把 `pwa/` 整个目录放到任意 HTTPS 静态站点根目录即可，无需构建。
 
 ## 说明
 
