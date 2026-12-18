@@ -2,7 +2,16 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="拼豆图纸">
+<meta name="format-detection" content="telephone=no">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
 <title>拼豆图纸工具</title>
 <style>
 :root{
@@ -40,6 +49,12 @@ input,select{font:inherit;color:inherit}
 .btn.primary:hover{background:#4338ca}
 .btn:disabled{opacity:.45;cursor:not-allowed}
 .btn.sm{height:27px;padding:0 9px;font-size:12px;border-radius:7px}
+.btn.on{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+.btn.on:hover{background:#e3e7ff;border-color:var(--accent)}
+.prebox{margin-top:2px;border:1px solid var(--line);border-radius:8px;padding:9px;background:#fbfcfd}
+.prebox .hint{margin-top:7px}
+.prebox .row{display:flex;gap:6px}
+.prebox .row .btn{flex:1;justify-content:center;padding:0 4px}
 
 /* ---------- 布局 ---------- */
 .grid{
@@ -179,12 +194,47 @@ select:focus,input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--a
   .col{height:auto}
   .prev{min-height:420px}
 }
+
+/* ---------- 移动端 / PWA（Android + iOS） ---------- */
+html{-webkit-text-size-adjust:100%;overscroll-behavior:none}
+body{overscroll-behavior:none;overflow-x:hidden}
+.cropbox{touch-action:none}
+#btnInstall{display:none}
+#iosTip{display:none;position:relative;z-index:21;background:#eef0ff;color:#3730a3;
+  border-bottom:1px solid #d9dcff;padding:8px max(12px,env(safe-area-inset-right)) 8px max(12px,env(safe-area-inset-left));
+  font-size:12px;line-height:1.5}
+#iosTip b{font-weight:600}
+#iosTip button{margin-left:8px;color:#3730a3;text-decoration:underline}
+@media (max-width:760px){
+  .top{height:auto;min-height:50px;flex-wrap:wrap;gap:8px;overflow:visible;
+    padding:8px max(10px,env(safe-area-inset-right)) 8px max(10px,env(safe-area-inset-left))}
+  .brand{flex:0 0 100%}
+  .top .sp{display:none}
+  .top .btn{height:34px;padding:0 11px}
+  .grid{padding:8px;gap:8px;height:auto;padding-bottom:calc(14px + env(safe-area-inset-bottom))}
+  .col-b{padding:10px}
+  .prev{min-height:58vh}
+  .btn.sm{height:32px;padding:0 10px;font-size:12.5px}
+  select,input[type=number],input[type=text]{font-size:16px;height:38px}
+  .seg button{height:34px;font-size:13px}
+  input[type=range]{height:28px}
+  .prebox .row .btn{height:36px}
+}
+@media (pointer:coarse){
+  .hnd{width:24px;height:24px}
+  .hnd.nw{left:-12px;top:-12px}.hnd.ne{right:-12px;top:-12px}
+  .hnd.sw{left:-12px;bottom:-12px}.hnd.se{right:-12px;bottom:-12px}
+  .swgrid button{min-height:22px}
+}
 </style>
 </head>
 <body>
 
+<div id="iosTip"><b>安装到主屏幕：</b>点 Safari 底部的「分享」→「添加到主屏幕」，之后可以离线使用。<button id="iosTipClose">知道了</button></div>
+
 <div class="top">
   <div class="brand"><span class="dot"></span>拼豆图纸工具</div>
+  <button class="btn sm primary" id="btnInstall">安装应用</button>
   <button class="btn sm" id="btnOpen">导入图片</button>
   <button class="btn sm" id="btnReset">重置裁剪</button>
   <span class="sp"></span>
@@ -211,6 +261,18 @@ select:focus,input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--a
           <b>拖图片到这里</b>
           <small>或点击选择 · PNG / JPG / WebP</small>
         </div>
+      </div>
+      <div class="prebox" id="preBox">
+        <div class="row">
+          <button class="btn sm" id="btnBgCut" disabled title="删掉从四边连通的背景色">去除背景</button>
+          <button class="btn sm" id="btnTrim" disabled title="裁掉四周透明或纯色空白">裁空白边</button>
+          <button class="btn sm" id="btnPreReset" disabled title="回到刚导入时的原图">还原原图</button>
+        </div>
+        <div id="bgCutRow" style="display:none;margin-top:9px">
+          <div class="lab" style="margin-bottom:4px">背景容差 <b id="vBgTol">30</b></div>
+          <input type="range" id="rngBgTol" min="4" max="80" step="1" value="30">
+        </div>
+        <div class="hint" id="preHint">「去背景」只删与图像边缘连通的相近颜色，人物内部的白色不会动；透明 PNG 可直接「裁空白边」。</div>
       </div>
       <div class="row">
         <div>
@@ -661,11 +723,22 @@ const S = {
   edited:new Map(),   // "y,x" -> code
   showGrid:true, showCode:false,
   busy:false,
+  origCv:null, workCv:null, origW:0, origH:0,
+  pre:{bgTol:null, trim:false}, preStat:null,
 };
 
 /* ==================== 图片载入 ==================== */
 const $ = s => document.querySelector(s);
 const stage = $('#stage'), srcImg = $('#srcImg'), cropEl = $('#crop'), dropEl = $('#drop');
+
+// 下载：Blob URL + 临时挂 DOM，兼容桌面、Android Chrome 与 iOS Safari
+function saveBlob(blob, name){
+  const a = document.createElement('a');
+  const url = URL.createObjectURL(blob);
+  a.href = url; a.download = name; a.rel = 'noopener'; a.style.display = 'none';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url), 30000);
+}
 
 function loadFile(file){
   if (!file) return;
@@ -673,6 +746,14 @@ function loadFile(file){
   srcImg.onload = () => {
     S.img = srcImg;
     S.iw = srcImg.naturalWidth; S.ih = srcImg.naturalHeight;
+    // 原图快照：去背景 / 裁空白边 / 还原都从这份原图重新计算
+    S.origW = S.iw; S.origH = S.ih;
+    const oc = document.createElement('canvas');
+    oc.width = S.origW; oc.height = S.origH;
+    oc.getContext('2d').drawImage(srcImg, 0, 0);
+    S.origCv = oc; S.workCv = null;
+    S.pre = { bgTol: null, trim: false }; S.preStat = null;
+    preUI();
     srcImg.style.display = 'block';
     dropEl.style.display = 'none';
     $('#drop2').style.display = 'none';
@@ -710,6 +791,199 @@ function drawSrc(){
   cropEl.style.width = S.crop.w+'px';
   cropEl.style.height = S.crop.h+'px';
 }
+
+/* ==================== 原图预处理：去背景 / 裁空白边 ==================== */
+const PRE_HINT = '「去背景」只删与图像边缘连通的相近颜色，人物内部的白色不会动；透明 PNG 可直接「裁空白边」。';
+
+// 从四条边向内泛洪：把与边缘连通、颜色相近的像素标为背景
+function floodBorderBg(d, w, h, tol){
+  const n = w*h, mask = new Uint8Array(n), seedOf = new Int32Array(n), stack = new Int32Array(n);
+  let sp = 0, cnt = 0;
+  const tol2 = tol*tol;
+  const pushSeed = p => { if (mask[p]) return; mask[p]=1; seedOf[p]=p; stack[sp++]=p; cnt++; };
+  for (let x=0;x<w;x++){ pushSeed(x); pushSeed((h-1)*w+x); }
+  for (let y=1;y<h-1;y++){ pushSeed(y*w); pushSeed(y*w+w-1); }
+  const close = (p, s) => {
+    const i=p*4, j=s*4;
+    const dr=d[i]-d[j], dg=d[i+1]-d[j+1], db=d[i+2]-d[j+2];
+    return dr*dr+dg*dg+db*db <= tol2;
+  };
+  while (sp){
+    const p = stack[--sp], s = seedOf[p];
+    const y = (p/w)|0, x = p - y*w;
+    if (y>0){ const q=p-w; if(!mask[q] && close(q,s)){ mask[q]=1; seedOf[q]=s; stack[sp++]=q; cnt++; } }
+    if (y<h-1){ const q=p+w; if(!mask[q] && close(q,s)){ mask[q]=1; seedOf[q]=s; stack[sp++]=q; cnt++; } }
+    if (x>0){ const q=p-1; if(!mask[q] && close(q,s)){ mask[q]=1; seedOf[q]=s; stack[sp++]=q; cnt++; } }
+    if (x<w-1){ const q=p+1; if(!mask[q] && close(q,s)){ mask[q]=1; seedOf[q]=s; stack[sp++]=q; cnt++; } }
+  }
+  return {mask, seedOf, cnt};
+}
+
+function removeBgPixels(imgd, w, h, tol){
+  const d = imgd.data, n = w*h;
+  let trans = 0;
+  for (let p=0;p<n;p++) if (d[p*4+3] < 128) trans++;
+  if (trans > n*0.05) return {skipped:true};   // 本来就是透明底
+  const {mask, seedOf} = floodBorderBg(d, w, h, tol);
+  // 收边：贴着背景、颜色又很接近背景的 1px 抗锯齿边一起清掉，避免换底后留白边
+  const tolE = tol*1.6, tolE2 = tolE*tolE;
+  let removed = 0;
+  for (let p=0;p<n;p++) if (mask[p]){ d[p*4+3]=0; removed++; }
+  for (let p=0;p<n;p++){
+    if (mask[p]) continue;
+    const y=(p/w)|0, x=p-y*w;
+    let nb=-1;
+    if (y>0 && mask[p-w]) nb=p-w;
+    else if (y<h-1 && mask[p+w]) nb=p+w;
+    else if (x>0 && mask[p-1]) nb=p-1;
+    else if (x<w-1 && mask[p+1]) nb=p+1;
+    if (nb<0) continue;
+    const s=seedOf[nb], i=p*4, j=s*4;
+    const dr=d[i]-d[j], dg=d[i+1]-d[j+1], db=d[i+2]-d[j+2];
+    if (dr*dr+dg*dg+db*db <= tolE2){ d[p*4+3]=0; removed++; }
+  }
+  return {pct: removed/(w*h)*100, removed};
+}
+
+// 求内容包围盒：有透明像素按 alpha 判，整张不透明则按「从边缘连通的纯色」判
+function trimBlankBounds(cv){
+  const w = cv.width, h = cv.height, n = w*h;
+  const ctx = cv.getContext('2d', {willReadFrequently:true});
+  const d = ctx.getImageData(0, 0, w, h).data;
+  let trans = 0;
+  for (let p=0;p<n;p++) if (d[p*4+3] < 16) trans++;
+  let blank;
+  if (trans > n*0.002){
+    blank = p => d[p*4+3] < 16;
+  } else {
+    const {mask} = floodBorderBg(d, w, h, 18);
+    blank = p => mask[p] === 1;
+  }
+  let x0=w, y0=h, x1=-1, y1=-1;
+  for (let y=0;y<h;y++){
+    const row = y*w;
+    for (let x=0;x<w;x++){
+      const p = row+x;
+      if (blank(p)) continue;
+      if (x<x0) x0=x; if (x>x1) x1=x;
+      if (y<y0) y0=y; if (y>y1) y1=y;
+    }
+  }
+  if (x1<0) return null;
+  return {bx:x0, by:y0, bw:x1-x0+1, bh:y1-y0+1};
+}
+
+function preUI(){
+  const has = !!S.origCv;
+  $('#btnBgCut').disabled = !has;
+  $('#btnTrim').disabled = !has;
+  $('#btnPreReset').disabled = !has;
+  if (!has){
+    $('#bgCutRow').style.display = 'none';
+    $('#btnBgCut').classList.remove('on'); $('#btnTrim').classList.remove('on');
+    $('#preHint').textContent = PRE_HINT;
+    return;
+  }
+  const on = S.pre.bgTol != null;
+  $('#bgCutRow').style.display = on ? 'block' : 'none';
+  if (on){ $('#rngBgTol').value = S.pre.bgTol; $('#vBgTol').textContent = S.pre.bgTol; }
+  $('#btnBgCut').classList.toggle('on', on);
+  $('#btnTrim').classList.toggle('on', !!S.pre.trim);
+  const st = S.preStat || {};
+  let msg = '';
+  if (st.bgSkip){
+    msg = '这张图本来就是透明底，不需要去背景；可直接「裁空白边」。';
+  } else if (on){
+    if (st.bgPct != null) msg = `已去除背景 ${st.bgPct.toFixed(1)}%（容差 ${S.pre.bgTol}）。不满意可拖动容差；主体贴到图像边缘的部分可能被一起删掉。`;
+    else msg = '正在处理…';
+  }
+  if (st.trimmed){
+    if (st.trimmed.noop) msg += (msg?' ':'') + '四周没有可裁的空白。';
+    else msg += (msg?' ':'') + `裁空白边：${st.trimmed.from[0]}×${st.trimmed.from[1]} → ${st.trimmed.to[0]}×${st.trimmed.to[1]}。`;
+  }
+  if (!msg) msg = PRE_HINT;
+  $('#preHint').textContent = msg;
+}
+
+let preToken = 0;
+function applyPre(resetCrop){
+  if (!S.origCv) return;
+  const token = ++preToken;
+  const bgTol = S.pre.bgTol, doTrim = !!S.pre.trim;
+  const W = S.origW, H = S.origH;
+  if (bgTol != null && W*H > 16e6){
+    alert('这张图太大了（超过 1600 万像素），去背景容易卡死，请先缩小图片再用。');
+    S.pre.bgTol = null; preUI(); return;
+  }
+  let cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const cx = cv.getContext('2d', {willReadFrequently:true});
+  cx.drawImage(S.origCv, 0, 0);
+  const stat = { bgPct:null, bgSkip:false, trimmed:null };
+  if (bgTol != null){
+    const id = cx.getImageData(0, 0, W, H);
+    const r = removeBgPixels(id, W, H, bgTol);
+    if (r.skipped){ stat.bgSkip = true; S.pre.bgTol = null; }   // 透明底：自动退出"去背景"状态
+    else { cx.putImageData(id, 0, 0); stat.bgPct = r.pct; }
+  }
+  if (doTrim){
+    const t = trimBlankBounds(cv);
+    if (t && (t.bw < cv.width || t.bh < cv.height)){
+      const c2 = document.createElement('canvas'); c2.width = t.bw; c2.height = t.bh;
+      c2.getContext('2d').drawImage(cv, t.bx, t.by, t.bw, t.bh, 0, 0, t.bw, t.bh);
+      stat.trimmed = { from:[cv.width, cv.height], to:[t.bw, t.bh] };
+      cv = c2;
+    } else {
+      stat.trimmed = { noop:true, from:[cv.width, cv.height] };
+    }
+  }
+  S.preStat = stat;
+  const url = cv.toDataURL('image/png');
+  srcImg.onload = () => {
+    if (token !== preToken) return;
+    S.workCv = cv;
+    S.img = srcImg;
+    S.iw = srcImg.naturalWidth; S.ih = srcImg.naturalHeight;
+    preUI();
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      if (token !== preToken) return;
+      if (resetCrop) fitCrop();
+      else { drawSrc(); recompute(); }
+    }));
+  };
+  srcImg.onerror = () => { alert('预处理后的图片加载失败'); };
+  srcImg.src = url;
+  preUI();
+}
+
+$('#btnBgCut').addEventListener('click', ()=>{
+  if (!S.origCv) return;
+  if (S.pre.bgTol == null){
+    S.pre.bgTol = +$('#rngBgTol').value || 30;
+    applyPre(S.pre.trim);
+  } else {
+    S.pre.bgTol = null; S.preStat = null;
+    applyPre(S.pre.trim);
+  }
+});
+$('#btnTrim').addEventListener('click', ()=>{
+  if (!S.origCv) return;
+  S.pre.trim = !S.pre.trim;
+  applyPre(true);
+});
+$('#btnPreReset').addEventListener('click', ()=>{
+  if (!S.origCv) return;
+  S.pre = { bgTol:null, trim:false }; S.preStat = null;
+  applyPre(true);
+});
+const applyTolDeb = debounce(()=>{ if (S.pre.bgTol != null) applyPre(S.pre.trim); }, 160);
+$('#rngBgTol').addEventListener('input', e=>{
+  const v = +e.target.value;
+  $('#vBgTol').textContent = v;
+  if (S.pre.bgTol == null) return;
+  S.pre.bgTol = v;
+  applyTolDeb();
+});
+preUI();
 
 // 裁剪框拖动
 let drag=null;
@@ -1759,9 +2033,7 @@ $('#btnPng').addEventListener('click', ()=>{
     x.beginPath(); x.moveTo(i*P+.5,0); x.lineTo(i*P+.5,N*P); x.stroke();
     x.beginPath(); x.moveTo(0,i*P+.5); x.lineTo(N*P,i*P+.5); x.stroke();
   }
-  const a=document.createElement('a');
-  a.download=`拼豆_${N}x${N}_${S.brand}.png`;
-  a.href=c.toDataURL('image/png'); a.click();
+  c.toBlob(blob=>{ if (blob) saveBlob(blob, `拼豆_${N}x${N}_${S.brand}.png`); }, 'image/png');
 });
 
 $('#btnCsv').addEventListener('click', ()=>{
@@ -1778,10 +2050,7 @@ $('#btnCsv').addEventListener('click', ()=>{
   }
   rows.push(['','合计','',tot]);
   const csv='\ufeff'+rows.map(r=>r.join(',')).join('\r\n');
-  const a=document.createElement('a');
-  a.download=`拼豆用料_${S.size}x${S.size}.csv`;
-  a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
-  a.click();
+  saveBlob(new Blob([csv],{type:'text/csv;charset=utf-8'}), `拼豆用料_${S.size}x${S.size}.csv`);
 });
 
 $('#btnSave').addEventListener('click', ()=>{
@@ -1793,10 +2062,7 @@ $('#btnSave').addEventListener('click', ()=>{
     lipOn:S.lipOn, lipMode:S.lipMode, lipColor:S.lipColor, lipSens:S.lipSens,
     cells:S.cells,
   };
-  const a=document.createElement('a');
-  a.download=`拼豆工程_${S.size}x${S.size}.json`;
-  a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));
-  a.click();
+  saveBlob(new Blob([JSON.stringify(data)],{type:'application/json'}), `拼豆工程_${S.size}x${S.size}.json`);
 });
 
 $('#btnLoad').addEventListener('click', ()=>$('#fileProj').click());
@@ -1958,6 +2224,44 @@ window.addEventListener('resize', debounce(()=>{
   drawSrc();
   if (S.cells.length) render();
 }, 160));
+
+/* ==================== PWA / 移动端 ==================== */
+(function(){
+  const httpMode = /^https?:$/.test(location.protocol);
+  // Service Worker：只在 https / localhost 注册，file:// 直接打开时跳过
+  if (httpMode && 'serviceWorker' in navigator){
+    window.addEventListener('load', ()=>{ navigator.serviceWorker.register('sw.js').catch(()=>{}); });
+  }
+  // Android Chrome：捕获安装事件，点「安装应用」弹出系统安装框
+  let deferredPrompt = null;
+  const btnInstall = $('#btnInstall');
+  window.addEventListener('beforeinstallprompt', e=>{
+    e.preventDefault(); deferredPrompt = e; btnInstall.style.display = 'inline-flex';
+  });
+  btnInstall.addEventListener('click', async ()=>{
+    if (!deferredPrompt) return;
+    deferredPrompt.prompt();
+    try { await deferredPrompt.userChoice; } catch(err){}
+    deferredPrompt = null; btnInstall.style.display = 'none';
+  });
+  window.addEventListener('appinstalled', ()=>{ btnInstall.style.display = 'none'; });
+
+  // iOS Safari：非独立模式时提示一次「分享 → 添加到主屏幕」
+  const ua = navigator.userAgent || '';
+  const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const standalone = (window.navigator.standalone === true) ||
+    (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+  const tip = $('#iosTip');
+  if (httpMode && isIOS && !standalone){
+    let closed = false;
+    try { closed = sessionStorage.getItem('iosTipClosed') === '1'; } catch(err){}
+    if (!closed) tip.style.display = 'block';
+  }
+  $('#iosTipClose').addEventListener('click', ()=>{
+    tip.style.display = 'none';
+    try { sessionStorage.setItem('iosTipClosed', '1'); } catch(err){}
+  });
+})();
 </script>
 </body>
 </html>
