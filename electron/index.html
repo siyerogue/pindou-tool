@@ -222,6 +222,7 @@ body{overscroll-behavior:none;overflow-x:hidden}
 .cropbox{touch-action:none}
 #btnMore{display:none}
 #mBom{display:none}
+#bomBlock{display:block}
 #mTabs,#mBack,#mSheet{display:none}
 
 /* 手机布局：顶栏收成一行、面板切 tab、底部导航 */
@@ -248,6 +249,8 @@ html.ui-mobile .col{
 }
 html.ui-mobile .col.m-panel.active{display:flex}
 html.ui-mobile #mBom.active{display:flex}
+/* 手机端有独立「用料」tab，参数页底部不再重复列出用料 */
+html.ui-mobile #bomBlock{display:none}
 html.ui-mobile .col-h{
   height:42px;flex:0 0 42px;padding:0 14px;font-size:13px;font-weight:600;
   text-transform:none;letter-spacing:0;color:var(--ink);
@@ -999,8 +1002,14 @@ function loadFile(file){
 
 // 显示尺寸换算（用 offset*，不依赖页面滚动与布局时机）
 function srcRect(){
-  return {left: srcImg.offsetLeft, top: srcImg.offsetTop,
-          w: srcImg.offsetWidth, h: srcImg.offsetHeight};
+  const r = {left: srcImg.offsetLeft, top: srcImg.offsetTop,
+             w: srcImg.offsetWidth, h: srcImg.offsetHeight};
+  // 手机端切到「参数 / 图纸 / 用料」tab 时原图面板 display:none，offset* 全为 0。
+  // 这时沿用上次可见时的布局框，参数改动才能在后台照常重算，而不是静默算空。
+  if (!r.w && S._lastRect && S._lastRect.w){
+    return {left:S._lastRect.left, top:S._lastRect.top, w:S._lastRect.w, h:S._lastRect.h};
+  }
+  return r;
 }
 function fitCrop(){
   const R = srcRect();
@@ -1277,7 +1286,8 @@ function cropImageData(){
   let cw = S.crop.w*k, ch = S.crop.h*k;
   cx = Math.max(0, Math.round(cx)); cy = Math.max(0, Math.round(cy));
   cw = Math.min(S.iw-cx, Math.round(cw)); ch = Math.min(S.ih-cy, Math.round(ch));
-  if (cw<4||ch<4) return null;
+  // 隐藏布局 / 异常几何时可能算出 NaN 或 Infinity：必须一起挡掉，否则 getImageData 会直接抛错
+  if (!isFinite(cx)||!isFinite(cy)||!isFinite(cw)||!isFinite(ch)||cw<4||ch<4) return null;
   const c = document.createElement('canvas');
   c.width = cw; c.height = ch;
   const ctx = c.getContext('2d', {willReadFrequently:true});
@@ -1908,7 +1918,8 @@ const cv = $('#out');
 let cellPx = 1;
 function render(){
   const N = S.size;
-  if (!S.cells.length) return;
+  // 防御：参数刚改完、格子还没按新格数重算完时，别拿旧行数去画新格数（否则 row[x] 直接抛错）
+  if (!S.cells.length || S.cells.length !== N) return;
   const box = $('#prevBox').getBoundingClientRect();
   const avail = Math.min(box.width-20, box.height-20);
   const dpr = Math.min(window.devicePixelRatio||1, 2);
@@ -2483,7 +2494,10 @@ function showMobileTab(tab){
   document.querySelectorAll('.m-panel').forEach(p=>p.classList.toggle('active', p.dataset.tab===tab));
   requestAnimationFrame(()=>{
     if (tab==='src' && S.iw) drawSrc();
-    if (tab==='prev' && S.cells.length) render();
+    if (tab==='prev'){
+      if (S.img && S.cells.length !== S.size) recompute();   // 兜底：格子数没跟上就先重算，别直接画
+      else if (S.cells.length) render();
+    }
   });
 }
 (function(){
